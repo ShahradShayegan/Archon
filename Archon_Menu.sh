@@ -363,7 +363,53 @@ read_key() {
 
 
 # ---------- Menu_engine ----------
+MENU_TITLE=""
+MENU_INFO=()
+MENU_ITEMS=()
+MENU_FOOTER=""
+MENU_CHOICE=-1
+MENU_KEY=""
+ACT=()
+SEL=0
+TOP=0
+VIS=1
+INPUT_MODE=0
+INPUT_BUF=""
+INPUT_POS=0
 
+draw_menu() {
+	calc_layout
+	local n=${#MENU_ITEMS[@]} ninfo=${#MENU_INFO[@]}
+	local blank=0
+	(( ninfo > 0 )) && blank=1
+	local fixed=$(( 6 + ninfo + blank ))
+	local maxv=$(( ROWS - 2 - fixed ))
+
+
+	if (( BOX_W < 40 || maxv < 1 )); then
+		printf '%s' "${C_SCREEN}${ESC}[2J${ESC}[1;1HTerminal too small - please enlarge the window.${C_RESET}"
+
+		VIS=1
+		return
+
+	fi
+
+	VIS=$n
+	(( VIS > maxv )) && VIS=$maxv
+	(( SEL < TOP )) && TOP=$SEL
+	(( SEL >= TOP + VIS )) && TOP=$(( SEL - VIS + 1 ))
+	(( TOP < 0 )) && TOP=0
+
+	local H=$(( fixed + VIS ))
+	local r0=$(( (ROWS - H) / 2 + 1 ))
+	local c0=$(( (COLS - BOX_W) / 2 + 1 ))
+	local r=$r0 i line text lp rp pos avail sp hl lsp rsp
+	local out="${C_SCREEN}${ESC}[2J"
+
+	printf -v hl '%*s' $(( BOX_W - 2 )) ''
+	hl="${hl// /$B_H}"
+
+	
 
 
 
