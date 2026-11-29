@@ -353,11 +353,306 @@ read_key() {
                     k|K) KEY=UP ;;
                     .) KEY=DOT
                     *)
+                esac
+            fi
+            ;;
+    esac
+}
 
-        
 
-                        
 
+
+# ---------- Menu Engine ----------
+
+MENU_TITLE=""
+MENU_INFO=()
+MENU_ITEMS=()
+MENU_FOOTER=""
+MENU_CHOICE=-1
+MENU_KEY=""
+ACT=()
+SEL=0
+TOP=0
+VIS=1
+INPUT_MODE=0
+INPUT_BUF=""
+INPUT_POS=0
+
+draw_menu() {
+    calc_layout
+
+    local n=${#MENU_ITEMS[@]} ninfo=${#MENU_INFO[@]}
+    local blank=0
+    (( ninfo > 0 )) && blank=1
+    local fixed=$(( 6 + ninfo + blank ))
+    local maxv=$(( ROWS - 2 - fixed ))
+
+	if (( BOX_W < 40 || maxv < 1 )); then
+		printf '%s' "${C_SCREEN}${ESC}[2J${ESC}[1;1HTerminal too small - please enlarge the window.${C_RESET}"
+		VIS=1
+		return
+	fi
+	VIS=$n
+	
+    (( VIS > maxv )) && VIS=$maxv
+	(( SEL < TOP )) && TOP=$SEL
+	
+    (( SEL >= TOP + VIS )) && TOP=$(( SEL - VIS + 1 ))
+	(( TOP < 0 )) && TOP=0
+
+	local H=$(( fixed + VIS ))
+	
+    local r0=$(( (ROWS - H) / 2 + 1 ))
+	local c0=$(( (COLS - BOX_W) / 2 + 1 ))
+	
+    local r=$r0 i line text lp rp pos avail sp hl lsp rsp
+	local out="${C_SCREEN}${ESC}[2J"
+
+	printf -v hl '%*s' $(( BOX_W - 2 )) ''
+	hl="${hl// /$B_H}"
+
+	# shadow
+	if [[ -n "$C_SHADOW" ]] && (( c0 + BOX_W + 1 <= COLS && r0 + H <= ROWS )); then
+		for (( i = r0 + 1; i < r0 + H; i++ )); do
+			out+="${ESC}[${i};$(( c0 + BOX_W ))H${C_SHADOW}  "
+		done
+		printf -v sp '%*s' "$BOX_W" ''
+		out+="${ESC}[$(( r0 + H ));$(( c0 + 2 ))H${C_SHADOW}${sp}"
+	fi
+
+	# border
+	out+="${ESC}[${r};${c0}H${C_BOX}${B_TL}${hl}${B_TR}"
+	(( r++ ))
+
+	# title
+	trunc "$MENU_TITLE" "$TW"
+	text="$REPLY"
+	lp=$(( (TW - ${#text}) / 2 ))
+	rp=$(( TW - ${#text} - lp ))
+	spaces "$lp"; lsp="$REPLY"
+	spaces "$rp"; rsp="$REPLY"
+	out+="${ESC}[${r};${c0}H${C_BOX}${B_V} ${lsp}${TITLE_COLOR}${text}${C_BOX}${rsp} ${B_V}"
+	(( r++ ))
+
+	# separator
+	out+="${ESC}[${r};${c0}H${C_BOX}${B_ML}${hl}${B_MR}"
+	(( r++ ))
+
+	# info lines
+	for line in "${MENU_INFO[@]}"; do
+		trunc "$line" "$TW"
+		padr "$REPLY" "$TW"
+		out+="${ESC}[${r};${c0}H${C_BOX}${B_V} ${REPLY} ${B_V}"
+		(( r++ ))
+	done
+	if (( blank )); then
+		spaces "$TW"
+		out+="${ESC}[${r};${c0}H${C_BOX}${B_V} ${REPLY} ${B_V}"
+		(( r++ ))
+	fi
+
+	# items
+	for (( i = TOP; i < TOP + VIS; i++ )); do
+		if (( INPUT_MODE )); then
+			local fw=$(( TW - 1 )) start=0 vis cpos before cch after used
+			(( INPUT_POS > fw - 1 )) && start=$(( INPUT_POS - fw + 1 ))
+			vis="${INPUT_BUF:start:fw}"
+			cpos=$(( INPUT_POS - start ))
+			before="${vis:0:cpos}"
+			cch="${vis:cpos:1}"
+			after="${vis:cpos+1}"
+			[[ -z "$cch" ]] && cch=" "
+			used=$(( ${#before} + 1 + ${#after} ))
+			spaces $(( TW - used ))
+			out+="${ESC}[${r};${c0}H${C_BOX}${B_V} ${C_INPUT}${before}${ESC}[7m${cch}${ESC}[27m${after}${REPLY}${C_BOX} ${B_V}"
+		else
+			if (( i == SEL )); then
+				text="$MARK ${MENU_ITEMS[i]}"
+			else
+				text="  ${MENU_ITEMS[i]}"
+			fi
+			trunc "$text" "$TW"
+			padr "$REPLY" "$TW"
+			if (( i == SEL )); then
+				out+="${ESC}[${r};${c0}H${C_BOX}${B_V}${C_SEL} ${REPLY} ${C_BOX}${B_V}"
+			else
+				out+="${ESC}[${r};${c0}H${C_BOX}${B_V} ${REPLY} ${B_V}"
+			fi
+		fi
+		(( r++ ))
+	done
+
+	# separator
+	out+="${ESC}[${r};${c0}H${C_BOX}${B_ML}${hl}${B_MR}"
+	(( r++ ))
+
+	# footer (with a position indicator when the list scrolls)
+	if (( n > VIS && ! INPUT_MODE )); then
+		pos="[$(( SEL + 1 ))/$n]"
+		avail=$(( TW - ${#pos} - 1 ))
+		trunc "$MENU_FOOTER" "$avail"
+		padr "$REPLY" "$avail"
+		text="$REPLY $pos"
+	else
+		trunc "$MENU_FOOTER" "$TW"
+		padr "$REPLY" "$TW"
+		text="$REPLY"
+	fi
+	out+="${ESC}[${r};${c0}H${C_BOX}${B_V} ${text} ${B_V}"
+	(( r++ ))
+
+	# bottom border
+	out+="${ESC}[${r};${c0}H${C_BOX}${B_BL}${hl}${B_BR}${C_RESET}"
+
+	printf '%s' "$out"
+}
+
+# menu_run 
+menu_run() {
+	SEL="${1:-0}"
+	TOP=0
+	local n=${#MENU_ITEMS[@]} sz_last
+	MENU_CHOICE=-1
+	MENU_KEY=""
+	(( SEL >= n )) && SEL=$(( n - 1 ))
+	(( SEL < 0 )) && SEL=0
+
+	draw_menu
+	sz_last="$ROWS $COLS"
+
+	while true; do
+		read_key nav
+		case "$KEY" in
+			UP)    SEL=$(( (SEL + n - 1) % n )) ;;
+			DOWN)  SEL=$(( (SEL + 1) % n )) ;;
+			HOME)  SEL=0 ;;
+			END)   SEL=$(( n - 1 )) ;;
+			PGUP)  SEL=$(( SEL - VIS )); (( SEL < 0 )) && SEL=0 ;;
+			PGDN)  SEL=$(( SEL + VIS )); (( SEL > n - 1 )) && SEL=$(( n - 1 )) ;;
+			ENTER|RIGHT)
+				MENU_CHOICE=$SEL
+				MENU_KEY=$KEY
+				return 0
+				;;
+			ESC|QUIT|LEFT|BACKSPACE|DOT)
+				MENU_CHOICE=-1
+				MENU_KEY=$KEY
+				return 0
+				;;
+			EOF)
+				MENU_CHOICE=-1
+				MENU_KEY=QUIT
+				return 0
+				;;
+			TIMEOUT)
+				get_size
+				if [[ "$ROWS $COLS" != "$sz_last" ]]; then
+					sz_last="$ROWS $COLS"
+				else
+					continue
+				fi
+				;;
+			*) continue ;;
+		esac
+		draw_menu
+	done
+}
+
+# message box for  TITLE KIND(err|ok|info) TEXT
+message_box() {
+	local title="$1" kind="$2" text="$3"
+	calc_layout
+	MENU_TITLE="$title"
+	case "$kind" in
+		err) TITLE_COLOR="$C_TITLE_ERR" ;;
+		ok)  TITLE_COLOR="$C_TITLE_OK" ;;
+		*)   TITLE_COLOR="$C_TITLE_DEFAULT" ;;
+	esac
+	mapfile -t MENU_INFO < <(printf '%s\n' "$text" | fold -s -w "$TW")
+	MENU_ITEMS=("OK")
+	MENU_FOOTER="Enter: close"
+	menu_run 0
+	TITLE_COLOR="$C_TITLE_DEFAULT"
+}
+
+# confirm TITLE TEXT returns 0 for "Yes"
+confirm() {
+	calc_layout
+	MENU_TITLE="$1"
+	mapfile -t MENU_INFO < <(printf '%s\n' "$2" | fold -s -w "$TW")
+	MENU_ITEMS=("No, cancel" "Yes, continue")
+	MENU_FOOTER="Up/Down: move   Enter: select"
+	menu_run 0
+	(( MENU_CHOICE == 1 ))
+}
+
+# edit_line TITLE LABEL DEFAULT
+edit_line() {
+	local title="$1" label="$2" buf="${3:-}" pos cp x q rc=0
+	local -a matches
+	pos=${#buf}
+
+	calc_layout
+	MENU_TITLE="$title"
+	mapfile -t MENU_INFO < <(printf '%s\n' "$label" | fold -s -w "$TW")
+	MENU_ITEMS=("")
+	MENU_FOOTER="Enter: accept  Esc: cancel  Tab: complete  Ctrl-U: clear"
+	INPUT_MODE=1
+	SEL=0
+	TOP=0
+
+	while true; do
+		INPUT_BUF="$buf"
+		INPUT_POS=$pos
+		draw_menu
+		read_key text
+		case "$KEY" in
+			ENTER)     INPUT_RESULT="$buf"; rc=0; break ;;
+			ESC|EOF)   INPUT_RESULT="";     rc=1; break ;;
+			LEFT)      (( pos > 0 )) && (( pos-- )) ;;
+			RIGHT)     (( pos < ${#buf} )) && (( pos++ )) ;;
+			HOME)      pos=0 ;;
+			END)       pos=${#buf} ;;
+			CLEAR)     buf=""; pos=0 ;;
+			BACKSPACE)
+				if (( pos > 0 )); then
+					buf="${buf:0:pos-1}${buf:pos}"
+					(( pos-- ))
+				fi
+				;;
+			DELETE)
+				if (( pos < ${#buf} )); then
+					buf="${buf:0:pos}${buf:pos+1}"
+				fi
+				;;
+			TAB)
+				if [[ -n "$buf" ]]; then
+					q="${buf/#\~/$REAL_HOME}"
+					mapfile -t matches < <(compgen -d -- "$q" 2>/dev/null)
+					if (( ${#matches[@]} == 1 )); then
+						buf="${matches[0]}/"
+						pos=${#buf}
+					elif (( ${#matches[@]} > 1 )); then
+						cp="${matches[0]}"
+						for x in "${matches[@]}"; do
+							while [[ "$x" != "$cp"* ]]; do cp="${cp%?}"; done
+						done
+						if (( ${#cp} > ${#q} )); then
+							buf="$cp"
+							pos=${#buf}
+						fi
+					fi
+				fi
+				;;
+			CHAR)
+				buf="${buf:0:pos}${KEY_CHAR}${buf:pos}"
+				(( pos++ ))
+				;;
+		esac
+	done
+
+	INPUT_MODE=0
+	return $rc
 }
 
 
